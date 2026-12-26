@@ -83,7 +83,7 @@ from kiro_crew.computer_use.types import SCREENSHOT_DIR_NAME
 def window_list(*, titles: bool = True) -> list[WindowInfo]:
     """Enumerate on-screen windows, excluding desktop elements.
 
-    *titles* false reads no window's title: each is ``""``.
+    *titles* false reads no window's title: each is ``""``, with ``title_read`` false.
 
     This list is the ONLY app/pid resolution mechanism in the package. A
     process-name search returns short-lived helper processes: ``pgrep -n
@@ -122,15 +122,17 @@ def _window_info(entry: Any, *, titles: bool = True) -> "WindowInfo | None":
     if window_id is None or pid is None:
         return None
     bounds = _dict_bounds(entry, empty=True)
+    title = _dict_opt_str(entry, CG_WINDOW_NAME) if titles else None
     return WindowInfo(
         window_id=window_id,
         pid=pid,
         owner_name=_dict_str(entry, CG_WINDOW_OWNER_NAME),
-        title=_dict_str(entry, CG_WINDOW_NAME) if titles else "",
+        title=title or "",
         layer=_dict_int(entry, CG_WINDOW_LAYER) or 0,
         bounds=bounds if bounds is not None and min(bounds[2:]) > 0.0 else None,
         unread=bounds is None,
         alpha=_dict_float(entry, CG_WINDOW_ALPHA),
+        title_read=title is not None,
     )
 
 
@@ -177,14 +179,26 @@ def _dict_int(entry: Any, key: str) -> "int | None":
 
 
 def _dict_str(entry: Any, key: str) -> str:
-    """Read a string out of a window-list dictionary."""
+    """Read a string out of a window-list dictionary; "" when it holds none."""
+    return _dict_opt_str(entry, key) or ""
+
+
+def _dict_opt_str(entry: Any, key: str) -> "str | None":
+    """Read a string out of a window-list dictionary; ``None`` when it holds none.
+
+    ``None`` too for a string that is not empty and decodes to "" (an unpaired
+    surrogate fails the decode, a leading NUL ends it): its text is unknown, not empty.
+    """
     with cf_string(key) as ref:
         if not ref:
-            return ""
+            return None
         value = _frameworks().cf.CFDictionaryGetValue(entry, ref)
     if not cf_is(value, type_ids().string):
-        return ""
-    return cf_string_value(value)
+        return None
+    text = cf_string_value(value)
+    if not text and int(_frameworks().cf.CFStringGetLength(value)) > 0:
+        return None
+    return text
 
 
 def _dict_float(entry: Any, key: str) -> "float | None":
